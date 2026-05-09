@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minimal Study Tracker with Virtual Pet</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap');
+        
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: #f8fafc;
+            color: #1e293b;
+            overflow: hidden; /* 화면 스크롤 방지 */
+            user-select: none;
+            touch-action: none; /* 모바일 터치 제어 */
+        }
+
+        .clock-container {
+            position: relative;
+            width: 300px;
+            height: 300px;
+            margin: 0 auto;
+        }
+        #studyCanvas { border-radius: 50%; filter: drop-shadow(0 10px 15px rgba(0,0,0,0.05)); }
+        .timer-display { font-variant-numeric: tabular-nums; letter-spacing: -0.05em; }
+        .btn-shadow { transition: transform 0.1s; }
+        .btn-shadow:active { transform: scale(0.96); }
+        
+        @keyframes breathe {
+            0%, 100% { transform: scale(0.9); opacity: 0.3; }
+            50% { transform: scale(1.1); opacity: 0.8; }
+        }
+        .breathing-glow {
+            position: absolute; top: 50%; left: 50%; width: 240px; height: 240px;
+            margin-top: -120px; margin-left: -120px; border-radius: 50%;
+            background: radial-gradient(circle, rgba(99,102,241,0.4) 0%, rgba(99,102,241,0) 70%);
+            animation: breathe 5s ease-in-out infinite; pointer-events: none; z-index: 0;
+            transition: opacity 1.5s ease;
+        }
+        .breathing-glow.hidden-glow { opacity: 0 !important; animation: none; }
+
+        /* 가상 펫 캔버스 */
+        #petCanvas {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+            pointer-events: none; /* 캔버스 자체는 클릭 통과 */
+            z-index: 1000;
+        }
+
+        /* 펫 말풍선 */
+        #petSpeech {
+            position: fixed;
+            background: white; padding: 10px 18px; border-radius: 20px;
+            font-size: 14px; font-weight: 800; color: #4f46e5;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.12);
+            white-space: nowrap; opacity: 0; pointer-events: none;
+            transition: opacity 0.2s, transform 0.2s;
+            transform: translate(-50%, 0) scale(0.8);
+            z-index: 1001;
+        }
+        #petSpeech.show { opacity: 1; transform: translate(-50%, -20px) scale(1); }
+        #petSpeech::after {
+            content: ''; position: absolute; top: 100%; left: 50%; margin-left: -6px;
+            border-width: 6px; border-style: solid; border-color: white transparent transparent transparent;
+        }
+
+        .main-ui { position: relative; z-index: 10; height: 100vh; overflow-y: auto; padding-bottom: 100px; }
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body>
+    <div class="main-ui p-6 md:p-12">
+        <div class="max-w-md mx-auto">
+            <header class="text-center mb-8">
+                <h1 class="text-2xl font-black tracking-tight text-slate-800">Study Flow</h1>
+                <p class="text-slate-400 text-xs mt-1 uppercase tracking-widest font-bold">인터랙티브 펫 모드</p>
+            </header>
+
+            <div class="clock-container mb-10">
+                <div id="breatheGlow" class="breathing-glow hidden-glow"></div>
+                <canvas id="studyCanvas" width="600" height="600" class="w-full h-full relative z-10"></canvas>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none z-20">
+                    <span id="currentTime" class="text-slate-400 text-[11px] font-bold tracking-[0.2em] mb-1">00:00:00</span>
+                    <span id="elapsedTime" class="text-5xl font-light timer-display text-slate-800">00:00</span>
+                    <div id="statusDot" class="mt-4 w-2 h-2 rounded-full bg-slate-200"></div>
+                </div>
+            </div>
+
+            <div class="flex gap-4 mb-8">
+                <button id="startBtn" class="flex-1 bg-indigo-500 text-white py-4 rounded-2xl font-bold text-lg btn-shadow hover:bg-indigo-600 shadow-xl shadow-indigo-200">
+                    공부 시작하기
+                </button>
+                <button id="stopBtn" class="flex-1 bg-slate-800 text-white py-4 rounded-2xl font-bold text-lg btn-shadow hover:bg-slate-900 hidden shadow-xl shadow-slate-300">
+                    휴식 및 저장
+                </button>
+            </div>
+
+            <!-- 상태창 -->
+            <section class="mb-8">
+                <div class="bg-white rounded-3xl p-5 border border-slate-100 shadow-md flex items-center gap-4 relative overflow-hidden">
+                    <div id="charIcon" class="text-4xl relative z-10">🥚</div>
+                    <div class="flex-1 relative z-10">
+                        <div class="flex justify-between items-end mb-1">
+                            <div>
+                                <h3 id="charName" class="font-bold text-slate-800 text-sm">찹쌀 새알</h3>
+                                <p id="charMsg" class="text-[10px] text-slate-500 mt-0.5">공부를 시작해서 깨워주세요!</p>
+                            </div>
+                            <span id="charLevel" class="text-[9px] font-black text-indigo-600 bg-indigo-50 px-2 py-1 rounded-lg uppercase tracking-wider">Lv. 1</span>
+                        </div>
+                        <div class="w-full bg-slate-100 h-2 rounded-full overflow-hidden mt-2">
+                            <div id="charProgress" class="bg-indigo-400 h-full rounded-full transition-all duration-500" style="width: 0%"></div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <section>
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wider">오늘의 기록</h2>
+                    <div class="bg-slate-100 px-3 py-1 rounded-full">
+                        <span id="totalStudyTime" class="text-xs font-bold text-slate-600">총 0분</span>
+                    </div>
+                </div>
+                <div id="historyList" class="space-y-3 pb-10">
+                    <div id="emptyMsg" class="text-center py-10 border-2 border-dashed border-slate-200 rounded-3xl text-slate-400 text-sm font-medium">
+                        아직 공부 기록이 없어요.
+                    </div>
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <!-- 인터랙티브 펫 캔버스 -->
+    <canvas id="petCanvas"></canvas>
+    <div id="petSpeech">안녕!</div>
+
+    <script>
+        // --- 1. 공부 타이머 로직 ---
+        const studyCanvas = document.getElementById('studyCanvas');
+        const sCtx = studyCanvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const elapsedTimeDisplay = document.getElementById('elapsedTime');
+        const currentTimeDisplay = document.getElementById('currentTime');
+        const historyList = document.getElementById('historyList');
+        const totalStudyDisplay = document.getElementById('totalStudyTime');
+        const emptyMsg = document.getElementById('emptyMsg');
+        const statusDot = document.getElementById('statusDot');
+        const breatheGlow = document.getElementById('breatheGlow');
+
+        const charIcon = document.getElementById('charIcon');
+        const charName = document.getElementById('charName');
+        const charMsg = document.getElementById('charMsg');
+        const charLevel = document.getElementById('charLevel');
+        const charProgress = document.getElementById('charProgress');
+
+        let isTracking = false;
+        let startTime = null;
+        let studySessions = []; 
+        let currentStageIndex = 0; 
+
+        // 열품타 스타일의 귀여운 진화 단계
+        const CHAR_STAGES = [
+            { min: 0, icon: '🥚', name: '찹쌀 새알', msg: 'Zzz... (공부하면 깨어나요)', color: '#ffffff' },
+            { min: 10, icon: '🍡', name: '말랑 찹쌀떡', msg: '말랑말랑해지고 있어요!', color: '#ffffff' },
+            { min: 30, icon: '🐰', name: '찹쌀 토끼', msg: '귀가 뿅 하고 자라났어요!', color: '#ffffff' },
+            { min: 60, icon: '🤓', name: '열공 토끼', msg: '안경을 쓰고 열공 모드 진입!', color: '#e0f2fe' },
+            { min: 120, icon: '🔥', name: '불꽃 토끼', msg: '열정이 불타오르고 있어요!', color: '#ffedd5' },
+            { min: 240, icon: '🎓', name: '졸업 토끼', msg: '오늘 할당량 완벽 달성!', color: '#f3e8ff' }
+        ];
+
+        function updateClock() {
+            const now = new Date();
+            currentTimeDisplay.textContent = now.toLocaleTimeString('ko-KR', { hour12: false });
+            if (isTracking) {
+                const diff = Math.floor((now - startTime) / 1000);
+                const mins = Math.floor(diff / 60);
+                const secs = diff % 60;
+                elapsedTimeDisplay.textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+                updateCharacterStatus();
+                renderStudyGraph();
+            }
+        }
+
+        function timeToAngle(date) {
+            const h = date.getHours(), m = date.getMinutes(), s = date.getSeconds();
+            return (((h * 3600) + (m * 60) + s) / 86400) * 2 * Math.PI;
+        }
+
+        function renderStudyGraph() {
+            const centerX = studyCanvas.width / 2, centerY = studyCanvas.height / 2, radius = 250;
+            sCtx.clearRect(0, 0, studyCanvas.width, studyCanvas.height);
+            sCtx.save();
+            sCtx.translate(centerX, centerY);
+            sCtx.rotate(-Math.PI / 2);
+
+            sCtx.beginPath(); sCtx.arc(0, 0, radius, 0, 2 * Math.PI);
+            sCtx.strokeStyle = '#f1f5f9'; sCtx.lineWidth = 45; sCtx.stroke();
+
+            studySessions.forEach(s => { drawArc(radius, timeToAngle(s.start), timeToAngle(s.end), '#cbd5e1', 45); });
+            if (isTracking) { drawArc(radius, timeToAngle(startTime), timeToAngle(new Date()), '#6366f1', 45); }
+
+            for (let i = 0; i < 24; i++) {
+                const angle = (i / 24) * 2 * Math.PI;
+                sCtx.beginPath(); sCtx.arc(Math.cos(angle) * radius, Math.sin(angle) * radius, i % 6 === 0 ? 3 : 1.5, 0, 2 * Math.PI);
+                sCtx.fillStyle = i % 6 === 0 ? 'rgba(255,255,255,0.9)' : 'rgba(255,255,255,0.4)'; sCtx.fill();
+            }
+            sCtx.restore();
+        }
+
+        function drawArc(r, start, end, color, w) {
+            sCtx.beginPath();
+            if (end < start) {
+                sCtx.arc(0, 0, r, start, 2 * Math.PI); sCtx.strokeStyle = color; sCtx.lineWidth = w; sCtx.lineCap = 'butt'; sCtx.stroke();
+                sCtx.beginPath(); sCtx.arc(0, 0, r, 0, end);
+            } else { sCtx.arc(0, 0, r, start, end); }
+            sCtx.strokeStyle = color; sCtx.lineWidth = w; sCtx.lineCap = 'butt'; sCtx.stroke();
+        }
+
+        function updateCharacterStatus() {
+            const currentSessionMins = isTracking && startTime ? Math.floor((new Date() - startTime) / 60000) : 0;
+            const totalMins = studySessions.reduce((acc, s) => acc + s.duration, 0) + currentSessionMins;
+
+            let newStageIndex = 0;
+            for (let i = CHAR_STAGES.length - 1; i >= 0; i--) {
+                if (totalMins >= CHAR_STAGES[i].min) { newStageIndex = i; break; }
+            }
+
+            const currentStage = CHAR_STAGES[newStageIndex];
+            const nextStage = CHAR_STAGES[newStageIndex + 1];
+
+            if (newStageIndex !== currentStageIndex) {
+                charIcon.style.transform = 'scale(1.5)';
+                setTimeout(() => charIcon.style.transform = 'scale(1)', 300);
+                pet.level = newStageIndex + 1; // 펫 레벨업 적용
+                pet.bodyColor = currentStage.color;
+            }
+            currentStageIndex = newStageIndex;
+
+            charIcon.textContent = currentStage.icon;
+            charName.textContent = currentStage.name;
+            charMsg.textContent = currentStage.msg;
+            charLevel.textContent = `Lv. ${newStageIndex + 1}`;
+
+            if (nextStage) {
+                const percent = Math.min(100, Math.max(0, ((totalMins - currentStage.min) / (nextStage.min - currentStage.min)) * 100));
+                charProgress.style.width = `${percent}%`;
+            } else {
+                charProgress.style.width = '100%';
+            }
+        }
+
+        startBtn.addEventListener('click', () => {
+            isTracking = true; startTime = new Date();
+            startBtn.classList.add('hidden'); stopBtn.classList.remove('hidden');
+            statusDot.classList.replace('bg-slate-200', 'bg-indigo-500'); statusDot.classList.add('animate-pulse');
+            breatheGlow.classList.remove('hidden-glow');
+            
+            pet.wakeUp("공부 시작! 열공하자구!");
+            renderStudyGraph();
+        });
+
+        stopBtn.addEventListener('click', () => {
+            const endTime = new Date(); isTracking = false;
+            const session = { start: startTime, end: endTime, duration: Math.max(1, Math.floor((endTime - startTime) / 60000)) };
+            studySessions.push(session); addHistoryItem(session);
+            
+            const total = studySessions.reduce((acc, s) => acc + s.duration, 0);
+            totalStudyDisplay.textContent = `총 ${total}분`;
+            
+            updateCharacterStatus();
+            startTime = null; elapsedTimeDisplay.textContent = "00:00";
+            startBtn.classList.remove('hidden'); stopBtn.classList.add('hidden');
+            statusDot.classList.replace('bg-indigo-500', 'bg-slate-200'); statusDot.classList.remove('animate-pulse');
+            breatheGlow.classList.add('hidden-glow');
+            
+            pet.sleep(`수고했어! ${session.duration}분이나 집중하다니 대단해!`);
+            renderStudyGraph();
+        });
+
+        function addHistoryItem(session) {
+            emptyMsg.classList.add('hidden');
+            const item = document.createElement('div');
+            item.className = 'bg-white rounded-2xl p-4 border border-slate-100 shadow-sm flex justify-between items-center';
+            const sStr = session.start.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+            const eStr = session.end.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+            item.innerHTML = `
+                <div class="flex items-center gap-3">
+                    <div class="w-1 h-8 bg-indigo-400 rounded-full"></div>
+                    <div>
+                        <p class="text-[13px] font-bold text-slate-800">${sStr} — ${eStr}</p>
+                        <p class="text-[10px] text-slate-400">집중 완료 ✍️</p>
+                    </div>
+                </div>
+                <div class="text-right">
+                    <span class="text-lg font-black text-slate-800">${session.duration}</span><span class="text-[10px] text-slate-400 ml-0.5">MIN</span>
+                </div>`;
+            historyList.prepend(item);
+        }
+
+        // --- 2. 버니히어로 스타일 물리 엔진 펫 로직 ---
+        const pCanvas = document.getElementById('petCanvas');
+        const pCtx = pCanvas.getContext('2d');
+        const speechBubble = document.getElementById('petSpeech');
+        
+        let width, height;
+        let mouse = { x: -1000, y: -1000, isDown: false };
+        let speechTimer = null;
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            pCanvas.width = width;
+            pCanvas.height = height;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        window.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; });
+        window.addEventListener('touchmove', e => { mouse.x = e.touches[0].clientX; mouse.y = e.touches[0].clientY; });
+        
+        class VirtualPet {
+            constructor() {
+                this.x = width / 2;
+                this.y = height - 100;
+                this.vx = 0;
+                this.vy = 0;
+                this.radius = 35; // 캐릭터 기본 크기
+                this.isDragging = false;
+                this.isSleeping = true; // 처음엔 자고 있음
+                
+                this.gravity = 0.6;
+                this.friction = 0.8;
+                this.bounce = -0.5;
+                
+                this.dragOffsetX = 0;
+                this.dragOffsetY = 0;
+                
+                this.blinkTimer = 0;
+                this.isBlinking = false;
+                this.time = 0;
+
+                this.level = 1;
+                this.bodyColor = '#ffffff';
+            }
+
+            say(text, duration = 3000) {
+                speechBubble.textContent = text;
+                speechBubble.classList.add('show');
+                clearTimeout(speechTimer);
+                speechTimer = setTimeout(() => speechBubble.classList.remove('show'), duration);
+            }
+
+            wakeUp(msg) {
+                this.isSleeping = false;
+                this.vy = -10; // 깜짝 놀라며 점프
+                this.say(msg);
+            }
+
+            sleep(msg) {
+                this.isSleeping = true;
+                this.say(msg);
+            }
+
+            handleInput(e, type) {
+                const clientX = e.clientX || (e.touches && e.touches[0].clientX);
+                const clientY = e.clientY || (e.touches && e.touches[0].clientY);
+                
+                if (type === 'down') {
+                    const dist = Math.hypot(clientX - this.x, clientY - this.y);
+                    if (dist < this.radius * 1.5) { // 펫 클릭/터치 판정
+                        this.isDragging = true;
+                        this.dragOffsetX = this.x - clientX;
+                        this.dragOffsetY = this.y - clientY;
+                        this.vx = 0;
+                        this.vy = 0;
+                    }
+                } else if (type === 'up') {
+                    if (this.isDragging) {
+                        this.isDragging = false;
+                        // 던지기 효과 (마지막 마우스 이동 속도를 기반으로 할 수 있으나 단순하게 구현)
+                        this.say(this.isSleeping ? "졸려..." : "앗차차!");
+                    } else if (Math.hypot(clientX - this.x, clientY - this.y) < this.radius * 1.5) {
+                        // 가볍게 클릭(쓰다듬기) 했을 때
+                        this.vy = -8;
+                        this.say(this.isSleeping ? "으음..." : "말랑말랑 기분 좋아!");
+                    }
+                }
+            }
+
+            update() {
+                this.time += 0.05;
+                const floor = height - 20; // 바닥 높이
+
+                if (this.isDragging) {
+                    // 마우스 따라가기
+                    const targetX = mouse.x + this.dragOffsetX;
+                    const targetY = mouse.y + this.dragOffsetY;
+                    
+                    // 던지기 속도 계산용
+                    this.vx = (targetX - this.x) * 0.5;
+                    this.vy = (targetY - this.y) * 0.5;
+
+                    this.x = targetX;
+                    this.y = targetY;
+                } else {
+                    // 물리 엔진 (중력 및 마찰)
+                    this.vy += this.gravity;
+                    this.x += this.vx;
+                    this.y += this.vy;
+
+                    // 바닥 충돌
+                    if (this.y + this.radius > floor) {
+                        this.y = floor - this.radius;
+                        this.vy *= this.bounce;
+                        this.vx *= this.friction;
+                        
+                        // 바닥에 튕길 때 너무 느려지면 정지
+                        if (Math.abs(this.vy) < 1) this.vy = 0;
+                        if (Math.abs(this.vx) < 0.1) this.vx = 0;
+                    }
+
+                    // 벽 충돌 방지
+                    if (this.x - this.radius < 0) { this.x = this.radius; this.vx *= -this.bounce; }
+                    if (this.x + this.radius > width) { this.x = width - this.radius; this.vx *= -this.bounce; }
+
+                    // 가끔 혼자 돌아다니기 (안 자고, 바닥에 있고, 안 드래그 중일 때)
+                    if (!this.isSleeping && this.vy === 0 && Math.random() < 0.01) {
+                        this.vx = (Math.random() - 0.5) * 8; // 좌우 뽈뽈뽈
+                        this.vy = -4; // 살짝 통통 튐
+                    }
+                }
+
+                // 말풍선 위치 동기화
+                if (speechBubble.classList.contains('show')) {
+                    speechBubble.style.left = `${this.x}px`;
+                    speechBubble.style.top = `${this.y - this.radius - 20}px`;
+                }
+
+                // 눈 깜빡임 타이머
+                this.blinkTimer++;
+                if (this.blinkTimer > 150 && Math.random() < 0.05) {
+                    this.isBlinking = true;
+                    this.blinkTimer = 0;
+                    setTimeout(() => this.isBlinking = false, 150); // 0.15초 후 눈 뜸
+                }
+            }
+
+            draw(ctx) {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+
+                // 쫀득한 애니메이션 (Squash and Stretch)
+                let scaleX = 1;
+                let scaleY = 1;
+
+                if (this.isDragging) {
+                    scaleX = 0.8; scaleY = 1.2; // 들렸을 때 길어짐
+                } else {
+                    // 속도에 따른 찌부러짐
+                    const stretch = Math.min(Math.abs(this.vy) * 0.02, 0.3);
+                    scaleX = 1 - stretch;
+                    scaleY = 1 + stretch;
+                    
+                    // 바닥에 세게 닿았을 때 납작해짐
+                    if (this.vy === 0) {
+                        // 숨쉬기 효과
+                        const breath = this.isSleeping ? Math.sin(this.time * 0.5) * 0.05 : Math.sin(this.time) * 0.02;
+                        scaleX = 1 + breath;
+                        scaleY = 1 - breath;
+                    }
+                }
+
+                // 바닥을 기준으로 스케일 변환
+                ctx.translate(0, this.radius);
+                ctx.scale(scaleX, scaleY);
+                ctx.translate(0, -this.radius);
+
+                // 그림자
+                ctx.fillStyle = 'rgba(0,0,0,0.08)';
+                ctx.beginPath();
+                ctx.ellipse(0, this.radius + 5, this.radius * 0.8, 8, 0, 0, Math.PI * 2);
+                ctx.fill();
+
+                // -------------------------------------
+                // 캐릭터 그리기 (열품타 스타일 찹쌀 토끼)
+                // -------------------------------------
+                
+                // 1. 귀 그리기 (레벨 3 이상부터 토끼 귀 생성)
+                if (this.level >= 3) {
+                    ctx.fillStyle = this.bodyColor;
+                    // 왼쪽 귀
+                    ctx.beginPath();
+                    ctx.ellipse(-15, -this.radius + 5, 8, 25, -Math.PI / 8, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.lineWidth = 3; ctx.strokeStyle = '#e2e8f0'; ctx.stroke();
+                    // 오른쪽 귀 (마우스 방향이나 움직임에 따라 쫑긋거림)
+                    let rightEarAngle = Math.PI / 8;
+                    if(!this.isSleeping) rightEarAngle += Math.sin(this.time * 2) * 0.1;
+                    ctx.beginPath();
+                    ctx.ellipse(15, -this.radius + 5, 8, 25, rightEarAngle, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.stroke();
+                }
+
+                // 2. 몸통 (둥근 모찌 모양)
+                ctx.fillStyle = this.bodyColor;
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.lineWidth = 3;
+                ctx.strokeStyle = '#e2e8f0'; // 연한 윤곽선으로 플랫한 느낌
+                ctx.stroke();
+
+                // 3. 눈과 시선 처리
+                let eyeOffsetX = 0;
+                let eyeOffsetY = 0;
+                
+                if (!this.isSleeping && !this.isDragging) {
+                    // 마우스를 쳐다보는 로직
+                    const angle = Math.atan2(mouse.y - this.y, mouse.x - this.x);
+                    const dist = Math.min(Math.hypot(mouse.x - this.x, mouse.y - this.y), 100);
+                    const maxOffset = 5;
+                    eyeOffsetX = Math.cos(angle) * (dist / 100) * maxOffset;
+                    eyeOffsetY = Math.sin(angle) * (dist / 100) * maxOffset;
+                }
+
+                ctx.fillStyle = '#334155'; // 진한 남색 눈
+
+                if (this.isSleeping) {
+                    // 자는 표정 ( -  - )
+                    ctx.lineWidth = 3;
+                    ctx.beginPath(); ctx.moveTo(-15, -2); ctx.lineTo(-7, -2); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(7, -2); ctx.lineTo(15, -2); ctx.stroke();
+                    
+                    // Zzz 애니메이션
+                    ctx.fillStyle = '#94a3b8';
+                    ctx.font = 'bold 16px Inter';
+                    const zOffset = Math.sin(this.time) * 5;
+                    ctx.fillText('z', 20, -this.radius - 10 + zOffset);
+                    ctx.fillText('Z', 30, -this.radius - 25 - zOffset);
+                } else if (this.isBlinking) {
+                    // 깜빡임 표정 ( >  < )
+                    ctx.lineWidth = 3;
+                    ctx.beginPath(); ctx.moveTo(-15, -5); ctx.lineTo(-10, 0); ctx.lineTo(-15, 5); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(15, -5); ctx.lineTo(10, 0); ctx.lineTo(15, 5); ctx.stroke();
+                } else if (this.isDragging) {
+                    // 놀란 표정 ( O  O )
+                    ctx.beginPath(); ctx.arc(-12, 0, 4, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(12, 0, 4, 0, Math.PI * 2); ctx.fill();
+                } else {
+                    // 기본 표정 ( •  • ) + 시선 이동
+                    ctx.beginPath(); ctx.arc(-12 + eyeOffsetX, eyeOffsetY, 3.5, 0, Math.PI * 2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(12 + eyeOffsetX, eyeOffsetY, 3.5, 0, Math.PI * 2); ctx.fill();
+                }
+
+                // 4. 볼터치 (항상 있음)
+                ctx.fillStyle = 'rgba(251, 113, 133, 0.4)'; // 귀여운 핑크
+                ctx.beginPath(); ctx.ellipse(-18 + eyeOffsetX, 6 + eyeOffsetY, 5, 3, 0, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(18 + eyeOffsetX, 6 + eyeOffsetY, 5, 3, 0, 0, Math.PI*2); ctx.fill();
+
+                // 5. 입 (레벨별로 약간 다름)
+                if (!this.isSleeping && !this.isDragging) {
+                    ctx.strokeStyle = '#334155';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    if (this.level >= 4) {
+                        // 열공 모드 입 (ㅅ 모양)
+                        ctx.moveTo(-3 + eyeOffsetX, 4 + eyeOffsetY);
+                        ctx.lineTo(eyeOffsetX, 7 + eyeOffsetY);
+                        ctx.lineTo(3 + eyeOffsetX, 4 + eyeOffsetY);
+                    } else {
+                        // 귀여운 점 입
+                        ctx.arc(eyeOffsetX, 5 + eyeOffsetY, 1, 0, Math.PI*2);
+                    }
+                    ctx.stroke();
+                }
+
+                // 6. 특수 장식 (레벨에 따라)
+                if (this.level >= 4 && !this.isSleeping) {
+                    // 안경
+                    ctx.strokeStyle = '#0f172a';
+                    ctx.lineWidth = 2;
+                    ctx.beginPath();
+                    ctx.arc(-12 + eyeOffsetX, eyeOffsetY, 7, 0, Math.PI*2);
+                    ctx.arc(12 + eyeOffsetX, eyeOffsetY, 7, 0, Math.PI*2);
+                    ctx.moveTo(-5 + eyeOffsetX, eyeOffsetY);
+                    ctx.lineTo(5 + eyeOffsetX, eyeOffsetY);
+                    ctx.stroke();
+                }
+                if (this.level >= 5) {
+                    // 머리 위 불꽃
+                    ctx.fillStyle = '#f97316';
+                    ctx.beginPath();
+                    const fireY = -this.radius - 10 + Math.sin(this.time * 5) * 2;
+                    ctx.moveTo(0, fireY - 15);
+                    ctx.quadraticCurveTo(10, fireY - 5, 0, fireY + 5);
+                    ctx.quadraticCurveTo(-10, fireY - 5, 0, fireY - 15);
+                    ctx.fill();
+                }
+
+                ctx.restore();
+            }
+        }
+
+        const pet = new VirtualPet();
+
+        // 렌더링 루프
+        function animate() {
+            pCtx.clearRect(0, 0, width, height);
+            pet.update();
+            pet.draw(pCtx);
+            requestAnimationFrame(animate);
+        }
+        animate();
+
+        // 마우스 및 터치 이벤트 연결 (포인터 이벤트 통과 방지)
+        window.addEventListener('mousedown', e => pet.handleInput(e, 'down'));
+        window.addEventListener('mouseup', e => pet.handleInput(e, 'up'));
+        window.addEventListener('touchstart', e => pet.handleInput(e, 'down'), { passive: false });
+        window.addEventListener('touchend', e => pet.handleInput(e, 'up'));
+
+        // 초기 실행
+        renderStudyGraph();
+        updateClock();
+        setInterval(updateClock, 1000);
+        
+        // 시작 안내
+        setTimeout(() => pet.say("안녕! 나는 찹쌀이야. 공부를 시작해봐!"), 1000);
+
+    </script>
+</body>
+</html>
